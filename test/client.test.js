@@ -5,7 +5,7 @@ import vm from 'node:vm'
 
 const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
 
-function loadClient(language = 'zh-CN') {
+function loadClient(language = 'zh-CN', options = {}) {
   let definition
   const storage = new Map()
   const reloads = []
@@ -27,7 +27,7 @@ function loadClient(language = 'zh-CN') {
     head,
     createElement(tag) { return { tagName: tag.toUpperCase(), attributes: {}, textContent: '', parentNode: null, setAttribute(name, value) { this.attributes[name] = value } } },
   }
-  const sandbox = { window, document, console, setTimeout, clearTimeout, Date, JSON, Promise, Object, Array, Number, String, Boolean, Math, Map, Set, Error, RegExp }
+  const sandbox = { window, document, console, setTimeout, clearTimeout, Date, JSON, Promise, Object, Array, Number, String, Boolean, Math, Map, Set, Error, RegExp, fetch: options.fetch }
   vm.runInNewContext(source, sandbox, { filename: 'client.js' })
   assert.ok(definition !== undefined, 'client.js must register through window.__ModuleLoader__')
   const react = { createElement() { return null } }
@@ -257,6 +257,30 @@ test('keeps status text high-contrast and indeterminate progress stable without 
   assert.match(css, /\.dshu-action-warning\{[^}]*color:var\(--dsw-alias-label-primary/)
 })
 
+test('uses defined host font tokens and consistent capsule geometry for every status', () => {
+  const { plugin } = loadClient()
+  const css = plugin.__test.CSS
+  assert.match(css, /\.dshu-root\{[^}]*font-family:var\(--dsw-font-family,system-ui,sans-serif\)/)
+  assert.match(css, /\.dshu-root\{[^}]*font-size:13px/)
+  assert.doesNotMatch(css, /var\(--ds-font-family-base/)
+  assert.match(css, /\.dshu-button\{[^}]*border-radius:var\(--dsw-radius-md,12px\)/)
+  assert.match(css, /\.dshu-button\{[^}]*font-family:inherit;font-size:14px;line-height:22px/)
+  assert.match(css, /\.dshu-item\{[^}]*align-items:start/)
+  assert.match(css, /\.dshu-tag\{[^}]*align-self:start;justify-self:end;min-height:19px/)
+  assert.match(css, /\.dshu-tag\{[^}]*border:0;border-radius:999px/)
+  assert.match(css, /\.dshu-tag\{[^}]*background:color-mix\(in srgb,var\(--dsw-alias-label-secondary/)
+  assert.match(css, /@media \(max-width:640px\)\{[\s\S]*\.dshu-tag\{justify-self:start/)
+  for (const tone of ['success', 'warning', 'error']) {
+    const rule = css.split('\n').find(line => line.startsWith(`.dshu-tag-${tone}{`))
+    assert.ok(rule !== undefined, `${tone} keeps the shared capsule geometry`)
+    assert.doesNotMatch(rule, /border-color/, 'tinted capsules stay as light as host status tags')
+  }
+  const confirmAt = source.indexOf("className: 'dshu-button dshu-confirm-confirm'")
+  const cancelAt = source.indexOf("className: 'dshu-button dshu-button-secondary dshu-confirm-cancel'")
+  assert.ok(confirmAt > 0 && cancelAt > confirmAt, 'DOM order matches the visible confirm-then-cancel order')
+  assert.doesNotMatch(css, /\.dshu-confirm-(?:confirm|cancel)\{order:/)
+})
+
 test('calls the authenticated API and surfaces HTTP, busy, and network failures', async () => {
   const { plugin } = loadClient()
   const zh = plugin.__test.makeTranslator('zh')
@@ -292,4 +316,129 @@ test('calls the authenticated API and surfaces HTTP, busy, and network failures'
   const restartRefused = await plugin.__test.restartRequest('job-1', async () => fakeResponse(409, { ok: false, code: 'NOT_PENDING', message: 'no confirmed restart is pending' })).catch(error => error)
   assert.equal(plugin.__test.restartErrorMessage(restartRefused, zh), '无法执行重启，请稍后重试。 no confirmed restart is pending')
   assert.equal(plugin.__test.restartErrorMessage(new Error(''), zh), '无法执行重启，请稍后重试。')
+})
+
+test('defers DSH client module swaps while a batch is active and flushes only on release', async () => {
+  const { plugin } = loadClient()
+  const calls = []
+  const entries = {
+    sync(graph) { calls.push(['sync', this === entries, graph]); return Promise.resolve() },
+    reload(id, rev) { calls.push(['reload', this === entries, id, rev]); return Promise.resolve() },
+  }
+  const gate = plugin.__test.createHmrGate(entries)
+  assert.ok(gate !== null)
+  assert.equal(gate.isPaused(), false)
+  await entries.sync({ rev: 1 })
+  await entries.reload('@acme/a', 'r1')
+  assert.deepEqual(calls, [['sync', true, { rev: 1 }], ['reload', true, '@acme/a', 'r1']])
+
+  gate.pause()
+  assert.equal(gate.isPaused(), true)
+  const blocked = entries.sync({ rev: 2 })
+  assert.equal(typeof blocked.then, 'function')
+  await blocked
+  await entries.reload('@acme/a', 'r2')
+  await entries.reload('@acme/a', 'r3')
+  await entries.reload('@acme/b', 'r4')
+  entries.sync({ rev: 4 })
+  assert.equal(calls.length, 2, 'paused swaps never reach the host module controller')
+
+  const releasing = gate.release()
+  assert.equal(gate.isPaused(), false)
+  await releasing
+  assert.deepEqual(calls.slice(2), [
+    ['sync', true, { rev: 4 }],
+    ['reload', true, '@acme/a', 'r3'],
+    ['reload', true, '@acme/b', 'r4'],
+  ])
+
+  gate.pause()
+  entries.sync({ rev: 10 })
+  entries.reload('@acme/a', 'r10')
+  const beforeDiscard = calls.length
+  await gate.release({ discard: true })
+  assert.equal(calls.length, beforeDiscard, 'a restarted Host can drop the old graph')
+  await gate.release()
+  assert.equal(calls.length, beforeDiscard, 'release is idempotent')
+})
+
+test('restores the original client module methods only when no batch is holding them', async () => {
+  const { plugin } = loadClient()
+  const entries = { sync() { return Promise.resolve() }, reload() { return Promise.resolve() } }
+  const originalSync = entries.sync
+  const originalReload = entries.reload
+  assert.equal(plugin.__test.createHmrGate(null), null)
+  assert.equal(plugin.__test.createHmrGate({ sync: originalSync }), null)
+  const gate = plugin.__test.createHmrGate(entries)
+  assert.notEqual(entries.sync, originalSync)
+  assert.notEqual(entries.reload, originalReload)
+  gate.pause()
+  assert.equal(gate.restore(), false)
+  assert.notEqual(entries.sync, originalSync)
+  await gate.release()
+  assert.equal(gate.restore(), true)
+  assert.equal(entries.sync, originalSync)
+  assert.equal(entries.reload, originalReload)
+})
+
+test('holds the page only for active updates or a pending Web UI refresh', () => {
+  const { plugin } = loadClient()
+  const hold = plugin.__test.shouldHoldUiModules
+  for (const phase of ['checking', 'updating', 'restarting']) assert.equal(hold({ phase }), true, phase)
+  const web = { phase: 'done', uiRefresh: { needed: true, requiredBy: ['@acme/web'], outcome: 'pending' } }
+  assert.equal(hold(web), true)
+  assert.equal(hold({ ...web, uiRefresh: { ...web.uiRefresh, outcome: 'refreshed' } }), false)
+  assert.equal(hold({ ...web, uiRefresh: { needed: false, requiredBy: [], outcome: 'none' } }), false)
+  assert.equal(hold({ phase: 'done', restart: { needed: true, requiredBy: ['@acme/host'], outcome: 'pending' } }), false)
+  assert.equal(hold({ phase: 'idle' }), false)
+  assert.equal(hold(null), false)
+})
+
+test('installs the refresh gate during apply and restores DSH methods when disposed', () => {
+  const { plugin, appended } = loadClient()
+  const entries = { sync() { return Promise.resolve() }, reload() { return Promise.resolve() } }
+  const originalSync = entries.sync
+  const originalReload = entries.reload
+  const cleanups = []
+  const ctx = {
+    get(name) { return name === 'modules' ? { entries } : undefined },
+    effect(factory) { const dispose = factory(); if (typeof dispose === 'function') cleanups.push(dispose) },
+  }
+  plugin.apply(ctx)
+  assert.notEqual(entries.sync, originalSync)
+  assert.notEqual(entries.reload, originalReload)
+  assert.equal(appended.length, 1)
+  for (const dispose of cleanups) dispose()
+  assert.equal(entries.sync, originalSync)
+  assert.equal(entries.reload, originalReload)
+  assert.equal(appended.length, 0)
+})
+
+test('releases the held page after the Host settles even when the update tab is no longer mounted', async () => {
+  let answer = { ok: true, bootId: 'boot-1', job: { phase: 'updating' } }
+  const { plugin } = loadClient('zh-CN', { fetch: async () => fakeResponse(200, answer) })
+  const applied = []
+  const entries = {
+    sync(graph) { applied.push(['sync', graph]); return Promise.resolve() },
+    reload(id, rev) { applied.push(['reload', id, rev]); return Promise.resolve() },
+  }
+  const cleanups = []
+  plugin.apply({
+    get(name) { return name === 'modules' ? { entries } : undefined },
+    effect(factory) { const dispose = factory(); if (typeof dispose === 'function') cleanups.push(dispose) },
+  })
+  plugin.__test.pauseUiModules()
+  plugin.__test.armHmrReleaseWatch('boot-1')
+  await entries.sync({ rev: 'final' })
+  await entries.reload('@acme/web', 'r-final')
+  assert.deepEqual(applied, [])
+  await new Promise(resolve => setTimeout(resolve, 900))
+  assert.deepEqual(applied, [], 'an active Host job keeps the page frozen')
+
+  answer = { ok: true, bootId: 'boot-1', job: { phase: 'done', uiRefresh: { needed: false, requiredBy: [], outcome: 'none' } } }
+  await new Promise(resolve => setTimeout(resolve, 900))
+  assert.deepEqual(applied, [['sync', { rev: 'final' }], ['reload', '@acme/web', 'r-final']])
+  await entries.sync({ rev: 'live-again' })
+  assert.deepEqual(applied.at(-1), ['sync', { rev: 'live-again' }])
+  for (const dispose of cleanups) dispose()
 })

@@ -7,11 +7,15 @@ window.__ModuleLoader__.load({
     const ROUTE_BASE = '/api/dsh-update'
     const STORAGE_KEY = 'dsh-update.last-result'
     const REFRESH_HANDLED_KEY = 'dsh-update.ui-refresh-handled'
+    const HMR_RELEASE_POLL_MS = 800
+    let hmrGate = null
+    let hmrReleaseTimer = null
+    let hmrPausedBootId = null
 
     const DICT_ZH = {
       'tab.label': '全部更新',
       title: '一键更新全部插件',
-      intro: '更新第三方 npm 插件到最新稳定版。纯 Host 更新会热重载；Web 界面更新和需要重启的更新会在安装完成后分别等待你确认，再执行刷新或重启。',
+      intro: '更新第三方 npm 插件到最新稳定版。安装期间当前页面保持旧版界面，不会自动刷新；全部完成后，含 Web 界面的更新只显示一个刷新操作，确认后仅刷新一次，需要重启的更新则另行确认。',
       action: '更新全部',
       'action.busy': '正在更新…',
       'progress.checking': '正在检查更新…',
@@ -91,7 +95,7 @@ window.__ModuleLoader__.load({
     const DICT_EN = {
       'tab.label': 'Update all',
       title: 'Update all plugins',
-      intro: 'Update third-party npm plugins to their latest stable releases. Host-only updates hot-reload. Web-client updates and updates that need a restart wait for your confirmation after installation, then refresh or restart separately.',
+      intro: 'Update third-party npm plugins to their latest stable releases. This page keeps the old interface and is not refreshed automatically while plugins install. After all installations finish, Web-client updates offer a single action that refreshes once when confirmed; updates that need a restart ask separately.',
       action: 'Update all',
       'action.busy': 'Updating…',
       'progress.checking': 'Checking for updates…',
@@ -169,17 +173,17 @@ window.__ModuleLoader__.load({
     }
 
     const CSS = [
-      '.dshu-root{box-sizing:border-box;display:flex;flex-direction:column;gap:16px;width:100%;padding:20px 24px 32px;color:var(--dsw-alias-label-primary,#1f2329);font:13px/1.6 var(--ds-font-family-base,inherit)}',
+      '.dshu-root{box-sizing:border-box;display:flex;flex-direction:column;gap:16px;width:100%;padding:20px 24px 32px;color:var(--dsw-alias-label-primary,#1f2329);font-family:var(--dsw-font-family,system-ui,sans-serif);font-size:13px;line-height:1.6}',
       '.dshu-head{display:flex;align-items:flex-start;justify-content:space-between;gap:20px;flex-wrap:wrap}',
       '.dshu-title{margin:0 0 4px;font-size:18px;line-height:1.4;font-weight:600}',
       '.dshu-intro{margin:0;max-width:740px;color:var(--dsw-alias-label-secondary,#5a6169);font-size:12px;line-height:1.65}',
-      '.dshu-button{appearance:none;border:1px solid transparent;border-radius:8px;padding:7px 16px;min-height:34px;background:var(--dsw-alias-button-primary-fill,#4d6bfe);color:var(--dsw-alias-label-primary-foreground,#fff);font:500 13px/1.5 var(--ds-font-family-base,inherit);cursor:pointer;white-space:nowrap}',
+      '.dshu-button{box-sizing:border-box;appearance:none;display:inline-flex;align-items:center;justify-content:center;gap:4px;border:1px solid transparent;border-radius:var(--dsw-radius-md,12px);padding:0 14px;min-height:36px;background:var(--dsw-alias-button-primary-fill,#4d6bfe);color:var(--dsw-alias-label-primary-foreground,#fff);font-family:inherit;font-size:14px;line-height:22px;font-weight:500;cursor:pointer;white-space:nowrap}',
       '.dshu-button:hover:not(:disabled){background:var(--dsw-alias-button-primary-hover,#3f5be6)}',
       '.dshu-button:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary,#4d6bfe);outline-offset:2px}',
       '.dshu-button:disabled{opacity:.55;cursor:not-allowed}',
       '.dshu-button-secondary{border-color:var(--dsw-alias-border-l3,#e3e5e8);background:transparent;color:var(--dsw-alias-label-primary,#1f2329)}',
       '.dshu-button-secondary:hover:not(:disabled){background:var(--dsw-alias-bg-layer-2,#f2f3f5)}',
-      '.dshu-card{box-sizing:border-box;border:1px solid var(--dsw-alias-border-l3,#e3e5e8);border-radius:10px;background:var(--dsw-alias-bg-layer-1,#fff);padding:14px 16px}',
+      '.dshu-card{box-sizing:border-box;border:1px solid var(--dsw-alias-border-l3,#e3e5e8);border-radius:var(--dsw-radius-lg,16px);background:var(--dsw-alias-bg-layer-1,#fff);padding:14px 16px}',
       '.dshu-actions{display:flex;flex-direction:column;gap:12px}',
       '.dshu-action{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap;border-left:3px solid var(--dsw-alias-state-warn-label,#b45309)}',
       '.dshu-action-restart{border-left-color:var(--dsw-alias-state-error-primary,#d64545)}',
@@ -189,8 +193,6 @@ window.__ModuleLoader__.load({
       '.dshu-action-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}',
       '.dshu-confirm{display:flex;align-items:center;gap:8px;flex-wrap:wrap}',
       '.dshu-confirm-prompt{margin:0;color:var(--dsw-alias-label-primary,#1f2329);font-size:12px;font-weight:500}',
-      '.dshu-confirm-confirm{order:1}',
-      '.dshu-confirm-cancel{order:2}',
       '.dshu-progress-head{display:flex;justify-content:space-between;align-items:baseline;gap:12px;flex-wrap:wrap}',
       '.dshu-progress-text{margin:0;font-weight:500;overflow-wrap:anywhere}',
       '.dshu-progress-count{margin-left:auto;color:var(--dsw-alias-label-secondary,#5a6169);font-size:12px;white-space:nowrap}',
@@ -206,16 +208,16 @@ window.__ModuleLoader__.load({
       '.dshu-summary-line.dshu-error-text{color:var(--dsw-alias-label-primary,#1f2329)}',
       '.dshu-banner{border:1px solid color-mix(in srgb,var(--dsw-alias-state-error-primary,#d64545) 38%,transparent);border-radius:8px;padding:10px 12px;background:color-mix(in srgb,var(--dsw-alias-state-error-primary,#d64545) 10%,transparent);color:var(--dsw-alias-label-primary,#1f2329);font-weight:500;font-size:12px;overflow-wrap:anywhere}',
       '.dshu-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}',
-      '.dshu-item{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:12px;row-gap:3px;padding:10px 0;border-top:1px solid var(--dsw-alias-border-l3,#e3e5e8)}',
+      '.dshu-item{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;column-gap:12px;row-gap:3px;padding:10px 0;border-top:1px solid var(--dsw-alias-border-l3,#e3e5e8)}',
       '.dshu-item:first-child{border-top:0;padding-top:0}',
       '.dshu-item:last-child{padding-bottom:0}',
       '.dshu-item-main{min-width:0;display:flex;flex-direction:column;gap:2px}',
       '.dshu-name{font-weight:500;overflow-wrap:anywhere}',
       '.dshu-version{font:11px/1.5 var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,Consolas,monospace);color:var(--dsw-alias-label-secondary,#5a6169);overflow-wrap:anywhere}',
-      '.dshu-tag{justify-self:end;max-width:min(100%,18rem);padding:1px 8px;border:1px solid transparent;border-radius:999px;font-size:11px;line-height:1.45;text-align:right;overflow-wrap:anywhere;background:var(--dsw-alias-bg-layer-2,#f2f3f5);color:var(--dsw-alias-label-secondary,#5a6169)}',
-      '.dshu-tag-success{color:var(--dsw-alias-label-primary,#1f2329);border-color:color-mix(in srgb,var(--dsw-alias-state-success-primary,#15803d) 28%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-success-primary,#15803d) 12%,transparent)}',
-      '.dshu-tag-warning{color:var(--dsw-alias-label-primary,#1f2329);border-color:color-mix(in srgb,var(--dsw-alias-state-warn-label,#b45309) 30%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-warn-label,#b45309) 14%,transparent)}',
-      '.dshu-tag-error{color:var(--dsw-alias-label-primary,#1f2329);border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary,#d64545) 32%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-error-primary,#d64545) 12%,transparent)}',
+      '.dshu-tag{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;align-self:start;justify-self:end;min-height:19px;max-width:min(100%,18rem);padding:1px 8px;border:0;border-radius:999px;font-size:11px;font-weight:500;line-height:17px;text-align:center;overflow-wrap:anywhere;background:color-mix(in srgb,var(--dsw-alias-label-secondary,#5a6169) 10%,transparent);color:var(--dsw-alias-label-secondary,#5a6169)}',
+      '.dshu-tag-success{color:var(--dsw-alias-label-primary,#1f2329);background:color-mix(in srgb,var(--dsw-alias-state-success-primary,#15803d) 12%,transparent)}',
+      '.dshu-tag-warning{color:var(--dsw-alias-label-primary,#1f2329);background:color-mix(in srgb,var(--dsw-alias-state-warn-label,#b45309) 14%,transparent)}',
+      '.dshu-tag-error{color:var(--dsw-alias-label-primary,#1f2329);background:color-mix(in srgb,var(--dsw-alias-state-error-primary,#d64545) 12%,transparent)}',
       '.dshu-detail{grid-column:1/-1;margin:2px 0 0;color:var(--dsw-alias-label-secondary,#5a6169);font-size:12px;line-height:1.55;overflow-wrap:anywhere}',
       '.dshu-detail-error{color:var(--dsw-alias-label-primary,#1f2329);font-weight:500}',
       '@media (max-width:640px){.dshu-root{padding:14px 12px 24px}.dshu-button{width:100%}.dshu-item{grid-template-columns:minmax(0,1fr)}.dshu-tag{justify-self:start;text-align:left;max-width:100%}}',
@@ -276,6 +278,109 @@ window.__ModuleLoader__.load({
 
     function withUiRefreshCompleted(job) {
       return { ...job, uiRefresh: { ...(job.uiRefresh ?? {}), needed: true, outcome: 'refreshed' } }
+    }
+
+    function shouldHoldUiModules(job) {
+      return isActive(job) || (job?.phase === 'done' && needsUiRefresh(job))
+    }
+
+    // DSH hot-swaps changed client entries through these two methods. Queue its
+    // deliveries while a batch runs so the page keeps one consistent UI until reload.
+    function createHmrGate(entries) {
+      if (entries === null || typeof entries !== 'object' || typeof entries.sync !== 'function' || typeof entries.reload !== 'function') return null
+      const originalSync = entries.sync
+      const originalReload = entries.reload
+      let paused = false
+      let hasGraph = false
+      let queuedGraph
+      const queuedReloads = new Map()
+      const wrappedSync = function (graph) {
+        if (!paused) return originalSync.call(entries, graph)
+        hasGraph = true
+        queuedGraph = graph
+        return Promise.resolve()
+      }
+      const wrappedReload = function (id, rev) {
+        if (!paused) return originalReload.call(entries, id, rev)
+        queuedReloads.set(id, rev)
+        return Promise.resolve()
+      }
+      entries.sync = wrappedSync
+      entries.reload = wrappedReload
+      return {
+        pause() { paused = true },
+        isPaused() { return paused },
+        async release({ discard = false } = {}) {
+          if (!paused) return
+          paused = false
+          const graph = queuedGraph
+          const hadGraph = hasGraph
+          const reloads = [...queuedReloads]
+          queuedGraph = undefined
+          hasGraph = false
+          queuedReloads.clear()
+          if (discard) return
+          if (hadGraph) await originalSync.call(entries, graph)
+          for (const [id, rev] of reloads) await originalReload.call(entries, id, rev)
+        },
+        restore() {
+          if (paused) return false
+          if (entries.sync === wrappedSync) entries.sync = originalSync
+          if (entries.reload === wrappedReload) entries.reload = originalReload
+          return true
+        },
+      }
+    }
+
+    function stopHmrReleaseWatch() {
+      if (hmrReleaseTimer !== null) {
+        clearTimeout(hmrReleaseTimer)
+        hmrReleaseTimer = null
+      }
+      hmrPausedBootId = null
+    }
+
+    function releaseUiModules({ discard = false } = {}) {
+      stopHmrReleaseWatch()
+      const gate = hmrGate
+      if (gate === null || !gate.isPaused()) return Promise.resolve()
+      return gate.release({ discard }).catch((error) => {
+        console.error('dsh-update: deferred Web UI updates could not be applied', error)
+      })
+    }
+
+    function watchHmrRelease() {
+      if (hmrGate === null || !hmrGate.isPaused() || hmrReleaseTimer !== null) return
+      const tick = async () => {
+        hmrReleaseTimer = null
+        if (hmrGate === null || !hmrGate.isPaused()) return
+        let answer
+        try {
+          answer = await statusRequest()
+        } catch {
+          if (hmrGate !== null && hmrGate.isPaused()) hmrReleaseTimer = setTimeout(tick, 1500)
+          return
+        }
+        if (hmrGate === null || !hmrGate.isPaused()) return
+        if (answer?.bootId === hmrPausedBootId && shouldHoldUiModules(answer?.job)) {
+          hmrReleaseTimer = setTimeout(tick, HMR_RELEASE_POLL_MS)
+          return
+        }
+        void releaseUiModules({ discard: answer?.bootId !== hmrPausedBootId })
+      }
+      hmrReleaseTimer = setTimeout(tick, HMR_RELEASE_POLL_MS)
+    }
+
+    function armHmrReleaseWatch(bootId) {
+      if (hmrGate === null || !hmrGate.isPaused() || typeof bootId !== 'string') return
+      hmrPausedBootId = bootId
+      watchHmrRelease()
+    }
+
+    function pauseUiModules(bootId) {
+      if (hmrGate === null) return
+      hmrGate.pause()
+      if (typeof bootId === 'string') armHmrReleaseWatch(bootId)
     }
 
     function refreshGuardKey(bootId, jobId) {
@@ -525,6 +630,7 @@ window.__ModuleLoader__.load({
         setTracking(null)
         setRestarting(false)
         setRestartBusy(false)
+        if (!needsUiRefresh(settled)) void releaseUiModules()
       }
 
       React.useEffect(() => {
@@ -553,6 +659,7 @@ window.__ModuleLoader__.load({
           const current = answer?.job
           if (current === null || typeof current !== 'object' || current.phase === 'idle') return
           if (isActive(current)) {
+            pauseUiModules(answer.bootId)
             setJob(current)
             jobRef.current = current
             if (current.phase === 'restarting') setRestarting(true)
@@ -593,6 +700,7 @@ window.__ModuleLoader__.load({
               }
               setTracking(null)
               setRestarting(false)
+              void releaseUiModules({ discard: true })
               if (typeof window.location.reload === 'function') window.location.reload()
               return
             }
@@ -616,7 +724,7 @@ window.__ModuleLoader__.load({
             }
             if (next.phase === 'done' || next.phase === 'idle') {
               if (next.phase === 'done') finishJob(next, tracking.bootId)
-              else { setTracking(null); setRestarting(false) }
+              else { setTracking(null); setRestarting(false); void releaseUiModules({ discard: true }) }
               return
             }
             timer = setTimeout(poll, 250)
@@ -668,6 +776,7 @@ window.__ModuleLoader__.load({
         jobRef.current = refreshed
         saveJob(refreshed)
         setConfirming(null)
+        stopHmrReleaseWatch()
         window.location.reload()
       }
 
@@ -714,6 +823,8 @@ window.__ModuleLoader__.load({
 
       const start = async () => {
         if (busy || active || tracking !== null) return
+        // Freeze module swaps before the Host starts replacing Web-client packages.
+        pauseUiModules()
         setBusy(true)
         setError(null)
         setRestarting(false)
@@ -722,6 +833,9 @@ window.__ModuleLoader__.load({
         clearSavedJob()
         try {
           const answer = await startRequest()
+          const running = answer?.job
+          // The release watcher must outlive this panel so navigating away cannot leave the page frozen.
+          if (typeof answer?.bootId === 'string' && isActive(running)) armHmrReleaseWatch(answer.bootId)
           if (!aliveRef.current) return
           if (typeof answer?.bootId === 'string') bootIdRef.current = answer.bootId
           setJob(answer.job)
@@ -733,8 +847,11 @@ window.__ModuleLoader__.load({
             finishJob(answer.job, answer.bootId)
           }
         } catch (caught) {
+          const busy = caught instanceof HostError && caught.code === 'BUSY' && caught.payload?.job && typeof caught.payload?.bootId === 'string'
+          if (busy && isActive(caught.payload.job)) armHmrReleaseWatch(caught.payload.bootId)
+          else void releaseUiModules()
           if (!aliveRef.current) return
-          if (caught instanceof HostError && caught.code === 'BUSY' && caught.payload?.job && typeof caught.payload?.bootId === 'string') {
+          if (busy) {
             bootIdRef.current = caught.payload.bootId
             const running = caught.payload.job
             setJob(running)
@@ -778,13 +895,13 @@ window.__ModuleLoader__.load({
               },
                 h('p', { className: 'dshu-confirm-prompt' }, t(promptKey)),
                 h('button', {
-                  ref: confirmCancelRef, type: 'button', className: 'dshu-button dshu-button-secondary dshu-confirm-cancel',
-                  disabled: restartBusy, 'aria-describedby': warningId, onClick: () => setConfirming(null),
-                }, t('action.cancel')),
-                h('button', {
                   type: 'button', className: 'dshu-button dshu-confirm-confirm', disabled: restartBusy,
                   'aria-describedby': warningId, onClick: () => { void onConfirm() },
-                }, t(confirmKey)))
+                }, t(confirmKey)),
+                h('button', {
+                  ref: confirmCancelRef, type: 'button', className: 'dshu-button dshu-button-secondary dshu-confirm-cancel',
+                  disabled: restartBusy, 'aria-describedby': warningId, onClick: () => setConfirming(null),
+                }, t('action.cancel')))
               : h('button', {
                 ref: kind === 'refresh' ? refreshTriggerRef : restartTriggerRef,
                 type: 'button', className: 'dshu-button', disabled: restartBusy,
@@ -842,6 +959,17 @@ window.__ModuleLoader__.load({
     }
 
     function apply(ctx) {
+      const modules = (typeof ctx.get === 'function' ? ctx.get('modules') : undefined) ?? ctx.modules
+      hmrGate = createHmrGate(modules?.entries)
+      if (hmrGate !== null) {
+        ctx.effect(() => () => {
+          if (hmrGate !== null && hmrGate.restore()) {
+            stopHmrReleaseWatch()
+            hmrGate = null
+          }
+        }, 'dsh-update: deferred Web UI refresh')
+      }
+
       ctx.effect(() => {
         if (typeof document === 'undefined' || document === null || !document.head) return () => {}
         const style = document.createElement('style')
@@ -880,6 +1008,7 @@ window.__ModuleLoader__.load({
       __test: {
         HostError, makeTranslator, request, startRequest, statusRequest, restartRequest, startErrorMessage, restartErrorMessage,
         progressModel, itemPresentation, itemVersion, summaryModel, isActive, retryDelay, needsUiRefresh, needsRestart, withUiRefreshCompleted,
+        shouldHoldUiModules, createHmrGate, pauseUiModules, armHmrReleaseWatch, releaseUiModules, stopHmrReleaseWatch,
         Panel: UpdatePanel, CSS,
       },
     }

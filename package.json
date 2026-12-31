@@ -1,6 +1,6 @@
 {
   "name": "@gooftoken/dsh-update",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "DeepSeek Harness plugin: update all installed third-party npm plugins from the Plugins page, with manual confirmation before a Web UI refresh or DSH restart.",
   "license": "Apache-2.0",
   "repository": {

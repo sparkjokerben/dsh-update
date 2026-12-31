@@ -1,3 +1,15 @@
+## 0.1.3 (2026-12-31)
+
+### 🩹 Fixes
+
+- **dsh-update:** 修复状态标签被 Grid 拉伸并澄清刷新行为 ([7086363341](https://github.com/sparkjokerben/gooftoken/commit/7086363341))
+- **dsh-update:** 批量更新期间冻结 WebUI 模块热替换 ([dd37dae574](https://github.com/sparkjokerben/gooftoken/commit/dd37dae574))
+- **dsh-update:** 修正更新页字号与状态标签样式 ([4ace3ae52a](https://github.com/sparkjokerben/gooftoken/commit/4ace3ae52a))
+
+### ❤️ Thank You
+
+- sparkjokerben
+
 ## 0.1.2 (2026-12-31)
 
 This was a version bump only for dsh-update to align it with other projects, there were no code changes.

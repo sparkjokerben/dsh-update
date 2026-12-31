@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Plugin updater",
-    "description": "Use the Update all tab on the Plugins page to update installed third-party npm plugins to their latest stable releases. Host-only updates hot-reload immediately. Web-client updates offer a Web UI refresh, and updates that need a restart offer a DSH restart; each waits for your manual confirmation. Refreshing the Web UI interrupts ongoing compaction but not sessions; confirming a restart interrupts all sessions. Plain dsh web relaunches itself, supervised processes use their supervisor, and desktop users use the app's own restart action. Git, local, and bundled plugins are outside this updater; build scripts newly required by a release still need approval."
+    "description": "Use the Update all tab on the Plugins page to update installed third-party npm plugins to their latest stable releases. The current page stays as it is while updates install and does not refresh for each plugin. Host-only updates hot-reload immediately. Web-client updates offer one Web UI refresh after all installations finish, and updates that need a restart offer a DSH restart; each waits for your manual confirmation. Refreshing the Web UI interrupts ongoing compaction but not sessions; confirming a restart interrupts all sessions. Plain dsh web relaunches itself, supervised processes use their supervisor, and desktop users use the app's own restart action. Git, local, and bundled plugins are outside this updater; build scripts newly required by a release still need approval."
   }
 }
