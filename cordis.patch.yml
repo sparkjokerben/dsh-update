@@ -1,0 +1,3 @@
+- insert:
+    - id: dsh-update
+      name: '@gooftoken/dsh-update'

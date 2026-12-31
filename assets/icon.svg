@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" role="img" aria-label="Update all plugins">
+  <path d="M18 4.5v10.8" fill="none" stroke="#c47a4a" stroke-width="2.4" stroke-linecap="round"/>
+  <path d="M13.6 11.1 18 15.4l4.4-4.3" fill="none" stroke="#c47a4a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M8.5 19.8 18 24.4l9.5-4.6" fill="none" stroke="#4a6b8a" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M8.5 24.1 18 28.7l9.5-4.6" fill="none" stroke="#4a6b8a" stroke-opacity="0.55" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

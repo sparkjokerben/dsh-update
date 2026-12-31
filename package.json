@@ -1,0 +1,61 @@
+{
+  "name": "@gooftoken/dsh-update",
+  "version": "0.1.1",
+  "description": "DeepSeek Harness plugin: update all installed third-party npm plugins from the Plugins page, with manual confirmation before a Web UI refresh or DSH restart.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sparkjokerben/dsh-update.git"
+  },
+  "homepage": "https://github.com/sparkjokerben/dsh-update#readme",
+  "icon": "./assets/icon.svg",
+  "type": "module",
+  "engines": {
+    "node": ">=22.21.0",
+    "dsh": ">=0.3.0-rc.4 <0.5.0-0"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "update",
+    "plugin-manager"
+  ],
+  "exports": {
+    ".": "./src/index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./assets/icon.svg",
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-plugin-manager"
+      ]
+    }
+  },
+  "files": [
+    "src",
+    "client.js",
+    "cordis.patch.yml",
+    "locale",
+    "assets",
+    "README.md",
+    "LICENSE"
+  ],
+  "nx": {
+    "includedScripts": []
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "test:run": "node --test test/*.test.js",
+    "test:dist": "node ./scripts/smoke-entry.mjs"
+  }
+}
