@@ -1,4 +1,3 @@
-/** Ordered, non-transactional updates for every eligible profile bundle. */
 import { randomUUID } from 'node:crypto'
 
 export const SELF_PACKAGE = '@gooftoken/dsh-update'
@@ -6,19 +5,16 @@ export const SELF_PACKAGE = '@gooftoken/dsh-update'
 const DIAGNOSTIC_LIMIT = 500
 const ACTIVE = new Set(['checking', 'updating', 'restarting'])
 
-/** Whether a job snapshot belongs to a batch that has not settled. */
 export function isActiveJob(job) {
   return job !== null && typeof job === 'object' && ACTIVE.has(job.phase)
 }
 
-/** Whether a finished batch still waits for a manual refresh or restart. */
 export function hasPendingActions(job) {
   if (job === null || typeof job !== 'object' || job.phase !== 'done') return false
   return (job.uiRefresh?.needed === true && job.uiRefresh.outcome === 'pending')
     || (job.restart?.needed === true && job.restart.outcome === 'pending')
 }
 
-/** Trim raw package-manager output to a bounded, single-line UI detail. */
 export function cleanDetail(value) {
   if (typeof value !== 'string') return undefined
   const text = value.replaceAll(String.fromCharCode(0), '').replace(/\s+/g, ' ').trim()
@@ -39,10 +35,6 @@ function managementDetail(error) {
   return diagnostic ?? code
 }
 
-/**
- * Pick the newest installable stable release, matching the Plugins page's own
- * update candidate: still a bundle, accepted by this DSH, and not deprecated.
- */
 export function pickLatestVersion(list) {
   if (list === null || typeof list !== 'object' || list.status !== 'listed' || !Array.isArray(list.versions)) return undefined
   return list.versions.find(version => version !== null && typeof version === 'object'
@@ -64,10 +56,6 @@ function failedChange(result) {
   return result === null || typeof result !== 'object' || result.application === 'failed' || result.application === 'cancelled'
 }
 
-/**
- * Translate one `updateBundle` answer into a concise item. Only a completed
- * installation that did not fail or cancel counts as updated.
- */
 export function classifyUpdate(name, from, to, answer, { webClient = false } = {}) {
   const result = answer?.result
   const restore = answer?.restore
@@ -113,7 +101,6 @@ export function classifyUpdate(name, from, to, answer, { webClient = false } = {
   }
 }
 
-/** Start a fresh snapshot for one batch. */
 export function initialSnapshot(jobId = randomUUID(), startedAt = new Date().toISOString()) {
   return {
     phase: 'checking',
@@ -129,12 +116,6 @@ export function initialSnapshot(jobId = randomUUID(), startedAt = new Date().toI
   }
 }
 
-/**
- * Run one batch sequentially and stop after installation. Web UI refreshes and
- * process restarts remain pending until the user confirms each action.
- * The plugin is updated last so a self-update hands the runtime snapshot to the
- * reloaded plugin instance.
- */
 export async function executeBatchUpdate({ pluginManager, isWebClient, onChange, now = () => new Date().toISOString(), jobId }) {
   let state = initialSnapshot(jobId, now())
   const activeWebClient = (name) => {

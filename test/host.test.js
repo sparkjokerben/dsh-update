@@ -89,7 +89,6 @@ test('runs one job at a time, exposes status, and survives a plugin re-apply wit
   releaseList()
 
   await waitFor(() => globalThis[Symbol.for('@gooftoken/dsh-update/runtime')].job?.phase === 'done')
-  // A reloaded plugin instance reads the same process-wide runtime, as it does after a self-update.
   const second = setup(pluginManager, () => {})
   const secondStatus = second.routes.find(route => route.path === ROUTE_STATUS)
   const snapshot = await (await secondStatus.fetch(new Request('http://local/api/dsh-update/status'))).json()

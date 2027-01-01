@@ -1,4 +1,3 @@
-// @gooftoken/dsh-update — browser half. Registers the "Update all" tab in Plugins.
 window.__ModuleLoader__.load({
   id: '@gooftoken/dsh-update',
   factory(require) {
@@ -284,8 +283,6 @@ window.__ModuleLoader__.load({
       return isActive(job) || (job?.phase === 'done' && needsUiRefresh(job))
     }
 
-    // DSH hot-swaps changed client entries through these two methods. Queue its
-    // deliveries while a batch runs so the page keeps one consistent UI until reload.
     function createHmrGate(entries) {
       if (entries === null || typeof entries !== 'object' || typeof entries.sync !== 'function' || typeof entries.reload !== 'function') return null
       const originalSync = entries.sync
@@ -650,7 +647,6 @@ window.__ModuleLoader__.load({
         else if (previous === 'restart') restartTriggerRef.current?.focus?.()
       }, [confirming])
 
-      // Pick up a batch that is still running after a page refresh or HMR remount.
       React.useEffect(() => {
         let cancelled = false
         statusRequest().then((answer) => {
@@ -667,7 +663,7 @@ window.__ModuleLoader__.load({
           } else if (current.phase === 'done') {
             finishJob(current, answer.bootId)
           }
-        }).catch(() => { /* initial discovery is best effort; the button still reports its own errors */ })
+        }).catch(() => {  })
         return () => { cancelled = true }
       }, [])
 
@@ -823,7 +819,6 @@ window.__ModuleLoader__.load({
 
       const start = async () => {
         if (busy || active || tracking !== null) return
-        // Freeze module swaps before the Host starts replacing Web-client packages.
         pauseUiModules()
         setBusy(true)
         setError(null)
@@ -834,7 +829,6 @@ window.__ModuleLoader__.load({
         try {
           const answer = await startRequest()
           const running = answer?.job
-          // The release watcher must outlive this panel so navigating away cannot leave the page frozen.
           if (typeof answer?.bootId === 'string' && isActive(running)) armHmrReleaseWatch(answer.bootId)
           if (!aliveRef.current) return
           if (typeof answer?.bootId === 'string') bootIdRef.current = answer.bootId

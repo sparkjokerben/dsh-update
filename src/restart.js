@@ -1,4 +1,3 @@
-/** Restart the ordinary Web CLI once: spawn a detached successor, then exit. */
 import { spawn as spawnChild } from 'node:child_process'
 import { closeSync, mkdirSync, openSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -6,7 +5,6 @@ import { dirname, join, resolve } from 'node:path'
 
 export const RELAUNCH_ENV_KEY = 'DSH_UPDATE_RELAUNCH'
 
-/** Small CommonJS program run by this same Node executable after the old process exits. */
 export const RELAUNCH_HELPER_SOURCE = [
   "const { spawn } = require('node:child_process')",
   "let payload",
@@ -26,7 +24,6 @@ export const RELAUNCH_HELPER_SOURCE = [
   'launch()',
 ].join('\n')
 
-/** Classify who owns process supervision for the current launch. */
 export function detectRestartEnvironment({ env = process.env, versions = process.versions, pid = process.pid } = {}) {
   if (Boolean(versions?.electron) || env.DSH_PROFILE === 'desktop' || env.DSH_DESKTOP === '1' || env.DSH_DESKTOP === 'true') return 'desktop'
   if (pid === 1 || env.INVOCATION_ID || env.JOURNAL_STREAM || env.PM2_HOME || env.pm_id !== undefined
@@ -39,10 +36,6 @@ function defaultLogPath(env) {
   return join(resolve(configured), 'logs', 'dsh-update-restart.log')
 }
 
-/**
- * Create the restart action used after a batch. It never throws: every refused
- * or failed relaunch returns a manual outcome the page can explain.
- */
 export function createRestartController(options = {}) {
   const env = options.env ?? process.env
   const execPath = options.execPath ?? process.execPath

@@ -1,4 +1,3 @@
-/** dsh-update Host half: authenticated owner routes and one batch at a time. */
 import { randomUUID } from 'node:crypto'
 import { cleanDetail, executeBatchUpdate, hasPendingActions, initialSnapshot, isActiveJob } from './batch.js'
 import { createRestartController } from './restart.js'
@@ -20,7 +19,6 @@ function runtimeOf() {
   return runtime
 }
 
-/** The empty snapshot used before the first batch and after a fresh process starts. */
 export function idleJob() {
   return {
     phase: 'idle', jobId: null, startedAt: null, finishedAt: null,
@@ -37,7 +35,6 @@ function jsonResponse(body, status = 200, headers = {}) {
   })
 }
 
-/** Start a batch on a process-wide runtime so a self-update can keep reporting. */
 export function startJob(runtime, pluginManager, isWebClient) {
   if (isActiveJob(runtime.job)) return { ok: false, code: 'BUSY', job: runtime.job }
   if (hasPendingActions(runtime.job)) return { ok: false, code: 'ACTION_PENDING', job: runtime.job }
@@ -56,7 +53,6 @@ export function startJob(runtime, pluginManager, isWebClient) {
   return { ok: true, job: runtime.job }
 }
 
-/** Restart only after the owner confirms the matching completed batch. */
 export async function confirmRestart(runtime, restart, jobId) {
   const job = runtime.job
   if (job === null || typeof job !== 'object' || job.jobId !== jobId || job.phase !== 'done'
