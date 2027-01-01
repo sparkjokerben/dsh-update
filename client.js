@@ -466,6 +466,15 @@ window.__ModuleLoader__.load({
       }, fetchImpl)
     }
 
+    function refreshRequest(jobId, fetchImpl) {
+      return request('refresh', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ jobId }),
+        cache: 'no-store',
+      }, fetchImpl)
+    }
+
     function startErrorMessage(error, translate = t) {
       if (error instanceof HostError && error.code === 'network') return translate('error.network')
       if (error instanceof HostError && error.code === 'BUSY') return translate('error.busy')
@@ -758,7 +767,7 @@ window.__ModuleLoader__.load({
 
       const active = isActive(job)
 
-      const confirmRefresh = () => {
+      const confirmRefresh = async () => {
         const current = jobRef.current
         const bootId = bootIdRef.current
         if (!needsUiRefresh(current) || restartBusy) return
@@ -766,14 +775,26 @@ window.__ModuleLoader__.load({
           setError(t('error.refresh'))
           return
         }
-        const refreshed = withUiRefreshCompleted(current)
-        markRefreshHandled(refreshGuardKey(bootId, current.jobId))
-        setJob(refreshed)
-        jobRef.current = refreshed
-        saveJob(refreshed)
+        setRestartBusy(true)
+        setError(null)
         setConfirming(null)
-        stopHmrReleaseWatch()
-        window.location.reload()
+        try {
+          const answer = await refreshRequest(current.jobId)
+          if (!aliveRef.current) return
+          const next = answer?.job ?? withUiRefreshCompleted(current)
+          const nextBootId = typeof answer?.bootId === 'string' ? answer.bootId : bootId
+          bootIdRef.current = nextBootId
+          markRefreshHandled(refreshGuardKey(nextBootId, current.jobId))
+          setJob(next)
+          jobRef.current = next
+          saveJob(next)
+          stopHmrReleaseWatch()
+          window.location.reload()
+        } catch {
+          if (aliveRef.current) setError(t('error.refresh'))
+        } finally {
+          if (aliveRef.current) setRestartBusy(false)
+        }
       }
 
       const confirmRestart = async () => {
@@ -1000,7 +1021,7 @@ window.__ModuleLoader__.load({
       inject: ['slots', 'locale'],
       __messages: { zh: DICT_ZH, en: DICT_EN },
       __test: {
-        HostError, makeTranslator, request, startRequest, statusRequest, restartRequest, startErrorMessage, restartErrorMessage,
+        HostError, makeTranslator, request, startRequest, statusRequest, restartRequest, refreshRequest, startErrorMessage, restartErrorMessage,
         progressModel, itemPresentation, itemVersion, summaryModel, isActive, retryDelay, needsUiRefresh, needsRestart, withUiRefreshCompleted,
         shouldHoldUiModules, createHmrGate, pauseUiModules, armHmrReleaseWatch, releaseUiModules, stopHmrReleaseWatch,
         Panel: UpdatePanel, CSS,

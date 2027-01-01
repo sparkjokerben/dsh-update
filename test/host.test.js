@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict'
 import { beforeEach, test } from 'node:test'
-import { ROUTE_RESTART, ROUTE_START, ROUTE_STATUS, __test, apply, confirmRestart } from '../src/index.js'
+import { ROUTE_REFRESH, ROUTE_RESTART, ROUTE_START, ROUTE_STATUS, __test, apply, confirmRefresh, confirmRestart } from '../src/index.js'
 
 function jsonRequest(url, { method = 'POST', body = '{}', contentType = 'application/json' } = {}) {
   const headers = contentType === undefined ? {} : { 'content-type': contentType }
   return new Request(url, { method, headers, ...(method === 'GET' ? {} : { body }) })
 }
 
-function setup(pluginManager, appExit, clientModules) {
+function setup(pluginManager, appExit, clientModules, extra = {}) {
   const routes = []
   const cleanups = []
   const connection = {
@@ -19,11 +19,14 @@ function setup(pluginManager, appExit, clientModules) {
     },
   }
   const scope = {
-    get(name) { return name === 'connection' ? connection : undefined },
+    get(name) { return name === 'connection' ? connection : extra[name] },
     effect(factory) { const dispose = factory(); cleanups.push(dispose); return dispose },
   }
   const ctx = {
-    get(name) { return name === 'pluginManager' ? pluginManager : name === 'appExit' ? appExit : name === 'clientModules' ? clientModules : undefined },
+    get(name, strict) {
+      if (name === 'pluginEvents' && strict === false) return extra.pluginEvents
+      return name === 'pluginManager' ? pluginManager : name === 'appExit' ? appExit : name === 'clientModules' ? clientModules : extra[name]
+    },
     inject(names, callback) { assert.deepEqual(names, ['connection']); callback(scope) },
   }
   apply(ctx)
@@ -52,17 +55,22 @@ test('registers owner-only exact routes and validates start requests', async () 
     [ROUTE_START, ['POST'], 'buffered'],
     [ROUTE_STATUS, ['GET'], 'buffered'],
     [ROUTE_RESTART, ['POST'], 'buffered'],
+    [ROUTE_REFRESH, ['POST'], 'buffered'],
   ])
-  assert.equal(cleanups.length, 3)
+  assert.equal(cleanups.length, 4)
   const [startRoute] = routes
   assert.equal((await startRoute.fetch(jsonRequest('http://local/x', { contentType: 'text/plain' }))).status, 415)
   assert.equal((await startRoute.fetch(jsonRequest('http://local/x', { body: '{' }))).status, 400)
   assert.equal((await startRoute.fetch(jsonRequest('http://local/x', { body: '[]' }))).status, 400)
   const restartRoute = routes.find(route => route.path === ROUTE_RESTART)
+  const refreshRoute = routes.find(route => route.path === ROUTE_REFRESH)
   assert.equal((await restartRoute.fetch(jsonRequest('http://local/x', { contentType: 'text/plain' }))).status, 415)
   assert.equal((await restartRoute.fetch(jsonRequest('http://local/x', { body: 'null' }))).status, 400)
   assert.equal((await restartRoute.fetch(jsonRequest('http://local/x', { body: '{}' }))).status, 400)
   assert.equal((await restartRoute.fetch(jsonRequest('http://local/x', { body: JSON.stringify({ jobId: '' }) }))).status, 400)
+  assert.equal((await refreshRoute.fetch(jsonRequest('http://local/x', { contentType: 'text/plain' }))).status, 415)
+  assert.equal((await refreshRoute.fetch(jsonRequest('http://local/x', { body: 'null' }))).status, 400)
+  assert.equal((await refreshRoute.fetch(jsonRequest('http://local/x', { body: JSON.stringify({ jobId: '' }) }))).status, 400)
   assert.equal(calls, 0)
 })
 
@@ -218,4 +226,86 @@ test('confirmRestart schedules once, keeps refresh independent, and maps unexpec
   const failed = await confirmRestart(runtime, { async restart() { throw new Error('controller exploded') } }, 'job-1')
   assert.equal(failed.ok, true)
   assert.deepEqual([failed.job.phase, failed.job.restart.outcome, failed.job.restart.reason, failed.job.restart.detail], ['done', 'manual', 'restart-error', 'controller exploded'])
+})
+
+test('holds host client-update publication during a batch and releases it when no refresh is pending', async () => {
+  let releaseList
+  const listGate = new Promise(resolve => { releaseList = resolve })
+  const events = []
+  const pluginEvents = {
+    publish(frame) { events.push(['publish', frame]) },
+    publishGraph() { events.push(['graph', this === pluginEvents]) },
+  }
+  const pluginManager = {
+    async listBundles() { await listGate; return [{ name: '@acme/host', installed: true, availability: 'profile', update: 'registry', version: '1.0.0' }] },
+    async listVersions() { return { status: 'listed', installed: '1.0.0', registry: 'https://registry.example/', versions: [{ version: '2.0.0', bundle: true, prerelease: false, tags: [] }] } },
+    async updateBundle(_name, to) { return { from: '1.0.0', to, step: 'install', result: { changed: true, application: 'applied', stage: 'install', target: `@acme/host@${to}` } } },
+  }
+  const { routes } = setup(pluginManager, () => {}, undefined, { pluginEvents })
+  const start = routes.find(route => route.path === ROUTE_START)
+  await start.fetch(jsonRequest('http://local/api/dsh-update/start'))
+  assert.equal((await start.fetch(jsonRequest('http://local/api/dsh-update/start'))).status, 409)
+  pluginEvents.publishGraph()
+  pluginEvents.publish({ type: 'rebuilt', id: '@acme/host', rev: 'r1' })
+  assert.deepEqual(events, [])
+  releaseList()
+  await waitFor(() => globalThis[Symbol.for('@gooftoken/dsh-update/runtime')].job?.phase === 'done')
+  await waitFor(() => events.length > 0)
+  assert.deepEqual(events, [['graph', true]])
+  pluginEvents.publish({ type: 'rebuilt', id: '@acme/host', rev: 'r2' })
+  assert.equal(events.at(-1)[0], 'publish')
+})
+
+test('keeps host publication paused for a pending Web refresh and releases it once through the matching job', async () => {
+  const events = []
+  const pluginEvents = {
+    publish(frame) { events.push(['publish', frame]) },
+    publishGraph() { events.push(['graph', this === pluginEvents]) },
+  }
+  const pluginManager = {
+    async listBundles() { return [{ name: '@acme/web', installed: true, availability: 'profile', update: 'registry', version: '1.0.0' }] },
+    async listVersions() { return { status: 'listed', installed: '1.0.0', registry: 'https://registry.example/', versions: [{ version: '2.0.0', bundle: true, prerelease: false, tags: [] }] } },
+    async updateBundle(_name, to) { return { from: '1.0.0', to, step: 'install', result: { changed: true, application: 'applied', stage: 'install', target: `@acme/web@${to}` } } },
+  }
+  const clientModules = { clientPath(name) { return name === '@acme/web' ? '/plugins/web/client.js' : undefined } }
+  const { routes } = setup(pluginManager, () => {}, clientModules, { pluginEvents })
+  const start = routes.find(route => route.path === ROUTE_START)
+  const refresh = routes.find(route => route.path === ROUTE_REFRESH)
+  await start.fetch(jsonRequest('http://local/api/dsh-update/start'))
+  await waitFor(() => globalThis[Symbol.for('@gooftoken/dsh-update/runtime')].job?.phase === 'done')
+  const runtime = globalThis[Symbol.for('@gooftoken/dsh-update/runtime')]
+  const job = runtime.job
+  assert.deepEqual(job.uiRefresh, { needed: true, requiredBy: ['@acme/web'], outcome: 'pending' })
+  pluginEvents.publishGraph()
+  assert.deepEqual(events, [])
+  const blocked = await start.fetch(jsonRequest('http://local/api/dsh-update/start'))
+  assert.equal(blocked.status, 409)
+  assert.equal((await blocked.json()).code, 'ACTION_PENDING')
+  const stale = await refresh.fetch(jsonRequest('http://local/api/dsh-update/refresh', { body: JSON.stringify({ jobId: 'other' }) }))
+  assert.equal(stale.status, 409)
+  assert.equal((await stale.json()).code, 'NOT_PENDING')
+  const confirmed = await refresh.fetch(jsonRequest('http://local/api/dsh-update/refresh', { body: JSON.stringify({ jobId: job.jobId }) }))
+  assert.equal(confirmed.status, 200)
+  const answer = await confirmed.json()
+  assert.equal(answer.ok, true)
+  assert.deepEqual(answer.job.uiRefresh, { needed: true, requiredBy: ['@acme/web'], outcome: 'refreshed' })
+  assert.deepEqual(events, [['graph', true]])
+  assert.deepEqual(runtime.job, answer.job)
+  assert.equal((await refresh.fetch(jsonRequest('http://local/api/dsh-update/refresh', { body: JSON.stringify({ jobId: job.jobId }) }))).status, 409)
+  const next = await start.fetch(jsonRequest('http://local/api/dsh-update/start'))
+  assert.equal(next.status, 200)
+  await waitFor(() => runtime.job?.phase === 'done')
+})
+
+test('confirmRefresh validates the pending job without releasing host updates on mismatch', () => {
+  const events = []
+  const gate = { release() { events.push('release') } }
+  const pending = { jobId: 'job-1', phase: 'done', restart: { needed: false, outcome: 'hot-reloaded' }, uiRefresh: { needed: true, requiredBy: ['@acme/web'], outcome: 'pending' } }
+  const runtime = { bootId: 'boot-1', job: pending, updateGate: gate }
+  assert.equal(confirmRefresh(runtime, 'other').code, 'NOT_PENDING')
+  assert.deepEqual(events, [])
+  const answer = confirmRefresh(runtime, 'job-1')
+  assert.equal(answer.ok, true)
+  assert.equal(answer.job.uiRefresh.outcome, 'refreshed')
+  assert.deepEqual(events, ['release'])
 })

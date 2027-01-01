@@ -301,3 +301,53 @@ test('classifyUpdate clips diagnostics and cleanDetail removes control character
   assert.equal(cleanDetail('   '), undefined)
   assert.equal(cleanDetail(undefined), undefined)
 })
+
+test('attributes restart-required to the packages whose modules remain pending, not later updates', async () => {
+  const bundles = [bundle('@acme/gun-mu'), bundle('@acme/restart')]
+  const restart = { from: '1.0.0', to: '2.0.0', step: 'install', result: { changed: true, application: 'restart-required', restartReason: 'host-module', stage: 'install', target: '@acme/restart@2.0.0' } }
+  const contaminated = { from: '1.0.0', to: '2.0.0', step: 'install', result: { changed: true, application: 'restart-required', restartReason: 'host-module', stage: 'install', target: '@acme/gun-mu@2.0.0' } }
+  const { pluginManager } = harness({
+    bundles,
+    lists: { '@acme/gun-mu': listed('@acme/gun-mu', [version('2.0.0')]), '@acme/restart': listed('@acme/restart', [version('2.0.0')]) },
+    updates: { '@acme/gun-mu': contaminated, '@acme/restart': restart },
+  })
+  let reconciliations = 0
+  const hmr = {
+    async runExclusive(work) { return work() },
+    async reconcileProfile() {
+      reconciliations++
+      assert.deepEqual(await pluginManager.listBundles({}), bundles)
+      return { warnings: [], pending: [{ url: 'file:///profile/node_modules/@acme/restart/src/index.js', reason: 'host-module' }] }
+    },
+  }
+  const final = await executeBatchUpdate({ pluginManager, hmr })
+  const byName = Object.fromEntries(final.items.map(item => [item.name, item]))
+  assert.equal(reconciliations, 1)
+  assert.deepEqual([byName['@acme/gun-mu'].application, byName['@acme/gun-mu'].restartReason], ['applied', undefined])
+  assert.deepEqual([byName['@acme/restart'].application, byName['@acme/restart'].restartReason], ['restart-required', 'host-module'])
+  assert.deepEqual(final.restart, { needed: true, requiredBy: ['@acme/restart'], outcome: 'pending' })
+})
+
+test('clears stale restart flags when no package module stays pending, but keeps them when proof is unavailable', async () => {
+  const bundles = [bundle('@acme/gun-mu')]
+  const flagged = { from: '1.0.0', to: '2.0.0', step: 'install', result: { changed: true, application: 'restart-required', restartReason: 'unmanaged-plugin', stage: 'install', target: '@acme/gun-mu@2.0.0' } }
+  const { pluginManager } = harness({ bundles, lists: { '@acme/gun-mu': listed('@acme/gun-mu', [version('2.0.0')]) }, updates: { '@acme/gun-mu': flagged } })
+  const cleared = await executeBatchUpdate({
+    pluginManager,
+    hmr: { async runExclusive(work) { return work() }, async reconcileProfile() { return { warnings: [], pending: [] } } },
+  })
+  assert.equal(cleared.items[0].application, 'applied')
+  assert.equal(cleared.items[0].restartReason, undefined)
+  assert.deepEqual(cleared.restart, { needed: false, requiredBy: [], outcome: 'hot-reloaded' })
+
+  const conservative = await executeBatchUpdate({ pluginManager })
+  assert.equal(conservative.items[0].application, 'restart-required')
+  assert.deepEqual(conservative.restart, { needed: true, requiredBy: ['@acme/gun-mu'], outcome: 'pending' })
+
+  const unavailable = await executeBatchUpdate({ pluginManager, hmr: { async runExclusive(work) { return work() }, async reconcileProfile() { return { warnings: [], restartReason: 'module-comparison', pending: [] } } } })
+  assert.equal(unavailable.items[0].application, 'restart-required')
+  assert.deepEqual(unavailable.restart.requiredBy, ['@acme/gun-mu'])
+
+  const failed = await executeBatchUpdate({ pluginManager, hmr: { async runExclusive() { throw new Error('busy') }, async reconcileProfile() { throw new Error('unused') } } })
+  assert.equal(failed.items[0].application, 'restart-required')
+})

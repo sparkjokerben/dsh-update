@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { cleanDetail, executeBatchUpdate, hasPendingActions, initialSnapshot, isActiveJob } from './batch.js'
+import { createClientUpdateGate } from './client-updates.js'
 import { createRestartController } from './restart.js'
 
 export const name = 'dsh-update'
@@ -8,6 +9,7 @@ export const inject = ['pluginManager']
 export const ROUTE_START = '/api/dsh-update/start'
 export const ROUTE_STATUS = '/api/dsh-update/status'
 export const ROUTE_RESTART = '/api/dsh-update/restart'
+export const ROUTE_REFRESH = '/api/dsh-update/refresh'
 const RUNTIME_KEY = Symbol.for('@gooftoken/dsh-update/runtime')
 
 function runtimeOf() {
@@ -35,22 +37,47 @@ function jsonResponse(body, status = 200, headers = {}) {
   })
 }
 
-export function startJob(runtime, pluginManager, isWebClient) {
+function refreshPending(job) {
+  return job?.phase === 'done' && job.uiRefresh?.needed === true && job.uiRefresh.outcome === 'pending'
+}
+
+function releaseClientUpdates(runtime, job) {
+  if (refreshPending(job)) return
+  runtime.updateGate?.release()
+}
+
+export function startJob(runtime, pluginManager, isWebClient, hmr) {
   if (isActiveJob(runtime.job)) return { ok: false, code: 'BUSY', job: runtime.job }
   if (hasPendingActions(runtime.job)) return { ok: false, code: 'ACTION_PENDING', job: runtime.job }
+  runtime.updateGate?.pause()
   const jobId = randomUUID()
   runtime.job = initialSnapshot(jobId)
   const task = executeBatchUpdate({
-    pluginManager, jobId, isWebClient,
+    pluginManager, jobId, isWebClient, hmr,
     onChange: (snapshot) => { runtime.job = snapshot },
   })
-  void task.then((snapshot) => { runtime.job = snapshot }, (error) => {
+  void task.then((snapshot) => {
+    runtime.job = snapshot
+    releaseClientUpdates(runtime, snapshot)
+  }, (error) => {
     runtime.job = {
       ...(runtime.job ?? idleJob()), phase: 'done', current: null, finishedAt: new Date().toISOString(),
       error: { code: 'internal', detail: error instanceof Error ? error.message : String(error) },
     }
+    releaseClientUpdates(runtime, runtime.job)
   })
   return { ok: true, job: runtime.job }
+}
+
+export function confirmRefresh(runtime, jobId) {
+  const job = runtime.job
+  if (job === null || typeof job !== 'object' || job.jobId !== jobId || !refreshPending(job)) {
+    return { ok: false, code: 'NOT_PENDING', message: 'no confirmed Web UI refresh is pending', bootId: runtime.bootId, job: job ?? idleJob() }
+  }
+  const next = { ...job, uiRefresh: { ...job.uiRefresh, needed: true, outcome: 'refreshed' } }
+  runtime.job = next
+  runtime.updateGate?.release()
+  return { ok: true, bootId: runtime.bootId, job: next }
 }
 
 export async function confirmRestart(runtime, restart, jobId) {
@@ -117,6 +144,10 @@ export function apply(ctx) {
   const pluginManager = typeof ctx.get === 'function' ? ctx.get('pluginManager') : ctx.pluginManager
   if (pluginManager === undefined || pluginManager === null) throw new Error('dsh-update: pluginManager service is unavailable')
   const runtime = runtimeOf()
+  const gate = createClientUpdateGate(ctx)
+  if (runtime.updateGate?.target === undefined || runtime.updateGate.target !== gate.target) runtime.updateGate = gate
+  if (isActiveJob(runtime.job) || refreshPending(runtime.job)) runtime.updateGate.pause()
+  const hmr = typeof ctx.get === 'function' ? ctx.get('hmr') : undefined
   const restart = createRestartController({
     appExit: typeof ctx.get === 'function' ? ctx.get('appExit') : ctx.appExit,
     env: process.env,
@@ -136,7 +167,7 @@ export function apply(ctx) {
         const parsed = await readJsonObject(request)
         if (parsed.error) return parsed.error
         try {
-          const started = startJob(runtime, pluginManager, isWebClient)
+          const started = startJob(runtime, pluginManager, isWebClient, hmr)
           if (!started.ok) {
             const message = started.code === 'ACTION_PENDING' ? 'confirm pending refresh or restart first' : 'an update batch is already running'
             return jsonResponse({ ok: false, code: started.code, message, bootId: runtime.bootId, job: started.job }, 409)
@@ -181,6 +212,27 @@ export function apply(ctx) {
         }
       },
     }), 'dsh-update: restart route')
+
+    scope.effect(() => connection.fetch.register({
+      path: ROUTE_REFRESH,
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: async (request) => {
+        const parsed = await readJsonObject(request)
+        if (parsed.error) return parsed.error
+        const { jobId } = parsed.body
+        if (typeof jobId !== 'string' || jobId === '') {
+          return jsonResponse({ ok: false, code: 'INVALID_REQUEST', message: 'jobId must be a non-empty string' }, 400)
+        }
+        try {
+          const confirmed = confirmRefresh(runtime, jobId)
+          if (!confirmed.ok) return jsonResponse(confirmed, 409)
+          return jsonResponse(confirmed)
+        } catch (error) {
+          return errorResponse(error)
+        }
+      },
+    }), 'dsh-update: refresh route')
   }
 
   ctx.inject(['connection'], (scope) => {

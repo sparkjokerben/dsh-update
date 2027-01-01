@@ -1,3 +1,14 @@
+## 0.1.5 (2027-01-01)
+
+### 🩹 Fixes
+
+- **dsh-update:** 按实际待重启模块校正批量结果归因 ([bcfc75e464](https://github.com/sparkjokerben/gooftoken/commit/bcfc75e464))
+- **dsh-update:** 宿主侧暂停客户端热更新直到确认刷新 ([ab2f0d99c4](https://github.com/sparkjokerben/gooftoken/commit/ab2f0d99c4))
+
+### ❤️ Thank You
+
+- sparkjokerben
+
 ## 0.1.4 (2027-01-01)
 
 ### 🩹 Fixes

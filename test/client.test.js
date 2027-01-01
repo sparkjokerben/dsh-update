@@ -296,6 +296,10 @@ test('calls the authenticated API and surfaces HTTP, busy, and network failures'
   assert.deepEqual(plain(calls[2]), ['/api/dsh-update/restart', {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"jobId":"job-1"}', cache: 'no-store',
   }])
+  assert.deepEqual(plain(await plugin.__test.refreshRequest('job-1', fetchImpl)), { ok: true, bootId: 'boot-1', job: { phase: 'checking' } })
+  assert.deepEqual(plain(calls[3]), ['/api/dsh-update/refresh', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"jobId":"job-1"}', cache: 'no-store',
+  }])
 
   await assert.rejects(
     plugin.__test.startRequest(async () => fakeResponse(409, { ok: false, code: 'BUSY', message: 'already running', bootId: 'boot-1', job: { phase: 'restarting' } })),

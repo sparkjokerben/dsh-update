@@ -116,7 +116,46 @@ export function initialSnapshot(jobId = randomUUID(), startedAt = new Date().toI
   }
 }
 
-export async function executeBatchUpdate({ pluginManager, isWebClient, onChange, now = () => new Date().toISOString(), jobId }) {
+function pendingUrls(answer) {
+  if (!Array.isArray(answer?.pending)) return []
+  return answer.pending
+    .map(entry => typeof entry === 'string' ? entry : entry?.url)
+    .filter(url => typeof url === 'string' && url !== '')
+    .map(url => {
+      try { return decodeURIComponent(url).replaceAll('\\', '/') } catch { return url.replaceAll('\\', '/') }
+    })
+}
+
+function pendingForPackage(urls, name) {
+  if (urls.length === 0) return false
+  const marker = `/node_modules/${name}/`
+  return urls.some(url => url.includes(marker))
+}
+
+async function reconcileRestartFlags(items, hmr) {
+  const flagged = items.filter(item => (item.status === 'updated' && item.application === 'restart-required') || item.restartRequired === true)
+  if (flagged.length === 0 || typeof hmr?.runExclusive !== 'function' || typeof hmr.reconcileProfile !== 'function') return items
+  let answer
+  try {
+    answer = await hmr.runExclusive(() => hmr.reconcileProfile([]))
+  } catch {
+    return items
+  }
+  if (answer === null || typeof answer !== 'object' || answer.restartReason !== undefined) return items
+  const urls = pendingUrls(answer)
+  return items.map(item => {
+    const updated = item.status === 'updated' && item.application === 'restart-required'
+    const restored = item.restartRequired === true
+    if (!updated && !restored) return item
+    if (pendingForPackage(urls, item.name)) return item
+    const rest = { ...item }
+    delete rest.restartRequired
+    delete rest.restartReason
+    return updated ? { ...rest, application: 'applied' } : rest
+  })
+}
+
+export async function executeBatchUpdate({ pluginManager, isWebClient, onChange, now = () => new Date().toISOString(), jobId, hmr }) {
   let state = initialSnapshot(jobId, now())
   const activeWebClient = (name) => {
     try { return isWebClient?.(name) === true } catch { return false }
@@ -206,17 +245,18 @@ export async function executeBatchUpdate({ pluginManager, isWebClient, onChange,
     publish({ items: [...items], completed: state.completed + 1, current: null })
   }
 
-  const restartRequiredBy = items
+  const verifiedItems = await reconcileRestartFlags(items, hmr)
+  const restartRequiredBy = verifiedItems
     .filter(item => (item.status === 'updated' && item.application === 'restart-required') || item.restartRequired === true)
     .map(item => item.name)
-  const refreshRequiredBy = items
+  const refreshRequiredBy = verifiedItems
     .filter(item => item.status === 'updated' && item.application === 'applied' && item.webClient === true)
     .map(item => item.name)
-  const hot = items.some(item => item.status === 'updated' && item.application === 'applied' && item.webClient !== true)
+  const hot = verifiedItems.some(item => item.status === 'updated' && item.application === 'applied' && item.webClient !== true)
   const restartNeeded = restartRequiredBy.length > 0
   const refreshNeeded = refreshRequiredBy.length > 0
   return publish({
-    phase: 'done', finishedAt: now(),
+    phase: 'done', finishedAt: now(), items: verifiedItems,
     restart: restartNeeded
       ? { needed: true, requiredBy: restartRequiredBy, outcome: 'pending' }
       : { needed: false, requiredBy: [], outcome: hot ? 'hot-reloaded' : 'none' },
